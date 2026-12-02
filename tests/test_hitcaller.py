@@ -263,3 +263,36 @@ def test_tf32_setting_is_restored(problem, cpu, allow):
         hitcaller.prox_grad_step = original
     assert seen and all(v == allow for v in seen)
     assert (torch.backends.cudnn.allow_tf32, torch.backends.cuda.matmul.allow_tf32) == before
+
+
+def _full_window_cosine(prob, hits, use_hypothetical):
+    """float64 cosine between each hit's full (untrimmed) window and the full CWM at unit norm."""
+    x = prob["contribs"].astype(np.float64)
+    if not use_hypothetical:
+        x = x * prob["sequences"]
+    c = prob["cwms"].astype(np.float64)
+    c = c / np.sqrt((c**2).sum(axis=(1, 2), keepdims=True))
+    W = c.shape[2]
+    p, j, s = (hits[k].to_numpy() for k in ("peak_id", "motif_id", "hit_start"))
+    win = np.stack([x[a, :, b : b + W] for a, b in zip(p, s)])
+    return (win * c[j]).sum(axis=(1, 2)) / np.sqrt((win**2).sum(axis=(1, 2)))
+
+
+@pytest.mark.parametrize("use_hypothetical", [False, True])
+def test_untrimmed_similarity_is_the_full_window_cosine(problem, cpu, use_hypothetical):
+    """hit_similarity_untrimmed is the cosine over the full motif width; hit_similarity stays trimmed."""
+    hits, _ = hitcaller.fit_contribs(problem["cwms"], problem["contribs"], problem["sequences"], problem["mask"],
+                                     use_hypothetical, problem["lambdas"], post_filter=False, device=cpu, batch_size=4)
+    assert hits.height > 0
+    expected = _full_window_cosine(problem, hits, use_hypothetical)
+    np.testing.assert_allclose(hits["hit_similarity_untrimmed"].to_numpy(), expected, atol=1e-5)
+    assert not np.allclose(hits["hit_similarity"].to_numpy(), expected, atol=1e-3)  # the problem is trimmed
+
+
+def test_untrimmed_similarity_equals_hit_similarity_without_trimming(cpu):
+    prob = synthetic_problem(seed=3, trim=False)
+    hits, _ = hitcaller.fit_contribs(prob["cwms"], prob["contribs"], prob["sequences"], prob["mask"], False,
+                                     prob["lambdas"], device=cpu, batch_size=4)
+    assert hits.height > 0
+    np.testing.assert_allclose(hits["hit_similarity_untrimmed"].to_numpy(), hits["hit_similarity"].to_numpy(),
+                               atol=1e-5)

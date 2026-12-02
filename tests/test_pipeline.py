@@ -56,3 +56,28 @@ def test_occurrences_include_regions_without_hits():
     assert occ["peak_id"].to_list() == [0, 1, 2, 3]
     assert occ["total"].to_list() == [2, 0, 1, 0]
     assert co.shape == (3, 3)
+
+
+def test_hits_tables_carry_the_untrimmed_similarity(inputs):
+    prob, h5, tmp = inputs
+    regions = str(tmp / "regions.npz")
+    data_io.write_regions_npz(prob["sequences"], prob["contribs"], regions)
+    hits, unique, _ = _call(regions, h5, tmp / "out")
+    assert hits.columns[-1] == "hit_similarity_untrimmed"  # appended: earlier columns keep their positions
+    assert hits["hit_similarity_untrimmed"].is_between(-1.0, 1.0).all()
+
+
+def test_collapse_hits_reads_hits_without_the_untrimmed_similarity(inputs):
+    """Hits written before hit_similarity_untrimmed existed still load and collapse."""
+    prob, h5, tmp = inputs
+    regions = str(tmp / "regions.npz")
+    data_io.write_regions_npz(prob["sequences"], prob["contribs"], regions)
+    hits, _, _ = _call(regions, h5, tmp / "out")
+    old = str(tmp / "hits_old.tsv")
+    hits.drop("hit_similarity_untrimmed").write_csv(old, separator="\t")
+    main.collapse_hits(old, str(tmp / "collapsed_old.tsv"))
+    main.collapse_hits(str(tmp / "out" / "hits.tsv"), str(tmp / "collapsed_new.tsv"))
+    a = pl.read_csv(tmp / "collapsed_old.tsv", separator="\t")
+    b = pl.read_csv(tmp / "collapsed_new.tsv", separator="\t")
+    assert "hit_similarity_untrimmed" not in a.columns and b.columns[-2:] == ["hit_similarity_untrimmed", "is_primary"]
+    assert a["is_primary"].to_list() == b["is_primary"].to_list()
