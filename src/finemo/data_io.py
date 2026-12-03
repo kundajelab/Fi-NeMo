@@ -303,7 +303,9 @@ def load_regions_from_bw(
             start = row["peak_region_start"]
             end = start + 2 * half_width
 
-            sequence_data: pyfaidx.FastaRecord = genome[chrom][start:end]  # type: ignore
+            # Clamp at the chromosome start: pyfaidx reads a negative start as an offset
+            # from the end. pyfaidx itself truncates at the chromosome end.
+            sequence_data: pyfaidx.FastaRecord = genome[chrom][max(start, 0) : end]  # type: ignore
             sequence: str = sequence_data.seq  # type: ignore
             start_adj: int = sequence_data.start  # type: ignore
             end_adj: int = sequence_data.end  # type: ignore
@@ -314,11 +316,11 @@ def load_regions_from_bw(
                 sequences[ind, :, a:b] = one_hot_encode(sequence)
 
                 for j, bw in enumerate(bws):
-                    contrib_buffer[j, :] = np.nan_to_num(
+                    contrib_buffer[j, : b - a] = np.nan_to_num(
                         bw.values(chrom, start_adj, end_adj, numpy=True)
                     )
 
-                contribs[ind, a:b] = np.mean(contrib_buffer, axis=0)
+                contribs[ind, a:b] = np.mean(contrib_buffer[:, : b - a], axis=0)
 
     finally:
         for bw in bws:
@@ -702,7 +704,7 @@ def softmax(x: Float[ndarray, "4 W"], temp: float = 100) -> Float[ndarray, "4 W"
     each position to have probabilities that sum to 1. The temperature
     parameter controls the sharpness of the distribution.
     """
-    norm_x = x - np.mean(x, axis=1, keepdims=True)
+    norm_x = x - np.max(x, axis=0, keepdims=True)
     exp = np.exp(temp * norm_x)
     return exp / np.sum(exp, axis=0, keepdims=True)
 
@@ -885,11 +887,15 @@ def load_modisco_motifs(
                 cwm_fwd = cwm_raw / cwm_norm
                 cwm_rev = cwm_fwd[::-1, ::-1]
 
-                if pattern_tag in trim_coords:
-                    start_fwd, end_fwd = trim_coords[pattern_tag]
+                trim_coord = trim_coords.get(
+                    pattern_tag_orig, trim_coords.get(pattern_tag)
+                )
+                if trim_coord is not None:
+                    start_fwd, end_fwd = trim_coord
                 else:
                     trim_threshold = trim_thresholds.get(
-                        pattern_tag, trim_threshold_default
+                        pattern_tag_orig,
+                        trim_thresholds.get(pattern_tag, trim_threshold_default),
                     )
                     start_fwd, end_fwd = trim_motif(cwm_fwd, trim_threshold)
 
@@ -1277,7 +1283,9 @@ def write_hits(
         .select(HITS_DTYPES.keys())
     )
 
-    data_unique = data_all.filter(pl.col("chr").is_not_null()).unique(
+    data_unique = data_all.filter(
+        pl.col("chr").is_not_null() & (pl.col("chr") != "NA")
+    ).unique(
         subset=["chr", "start", "motif_name", "strand"], maintain_order=True
     )
 
