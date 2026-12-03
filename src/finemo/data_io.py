@@ -1149,6 +1149,7 @@ HITS_DTYPES = {
     "strand": pl.String,
     "peak_name": pl.String,
     "peak_id": pl.UInt32,
+    "hit_similarity_untrimmed": pl.Float32,
 }
 HITS_COLLAPSED_DTYPES = HITS_DTYPES | {"is_primary": pl.UInt32}
 
@@ -1173,8 +1174,13 @@ def load_hits(
     Union[pl.DataFrame, pl.LazyFrame]
         Hit data with an additional 'count' column set to 1 for aggregation.
     """
+    # Hits written before a column was added (hit_similarity_untrimmed) lack it: take the
+    # schema's types for the columns the file has
+    with open(hits_path) as f:
+        columns = f.readline().rstrip("\n").split("\t")
+    file_schema = {c: schema.get(c, pl.String) for c in columns}
     hits_df = pl.scan_csv(
-        hits_path, separator="\t", quote_char=None, schema=schema
+        hits_path, separator="\t", quote_char=None, schema=file_schema
     ).with_columns(pl.lit(1).alias("count"))
 
     return hits_df if lazy else hits_df.collect()
@@ -1195,10 +1201,15 @@ def write_hits_processed(
         Output path for the TSV file.
     schema : Optional[Dict[str, Any]], default HITS_DTYPES
         Schema defining which columns to include in output.
-        If None, all columns are written.
+        If None, all columns are written. Schema columns the hits lack (older files) are skipped.
     """
     if schema is not None:
-        hits_df = hits_df.select(schema.keys())
+        present = (
+            hits_df.collect_schema().names()
+            if isinstance(hits_df, pl.LazyFrame)
+            else hits_df.columns
+        )
+        hits_df = hits_df.select([c for c in schema if c in present])
 
     if isinstance(hits_df, pl.LazyFrame):
         hits_df = hits_df.collect()
@@ -1277,6 +1288,7 @@ def write_hits(
             strand=pl.col("strand"),
             peak_name=pl.col("peak_name"),
             peak_id=pl.col("peak_id"),
+            hit_similarity_untrimmed=pl.col("hit_similarity_untrimmed"),
             motif_lambda=pl.col("lambda"),
         )
         .sort(["chr_id", "start"])

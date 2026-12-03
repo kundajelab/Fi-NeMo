@@ -558,9 +558,11 @@ def fit_contribs(
         - motif_id: Motif index
         - hit_start: Start position of hit
         - hit_coefficient: Hit strength coefficient
-        - hit_similarity: Cosine similarity with motif
+        - hit_similarity: Cosine similarity with the trimmed motif (the post-filter's score)
         - hit_importance: Total contribution score in hit region
         - hit_importance_sq: Sum of squared contributions (for normalization)
+        - hit_similarity_untrimmed: Cosine similarity between the untrimmed motif and the
+          contributions over its full width (reported only)
     qc_df : pl.DataFrame
         DataFrame containing quality control metrics with columns:
         - peak_id: Region index
@@ -643,6 +645,10 @@ def fit_contribs(
     cwm_trim_mask_tensor = _to_channel_last_layout(
         cwm_trim_mask_tensor, device=device, dtype=torch.float32
     )
+    # Untrimmed motif at unit norm over its full width, for hit_similarity_untrimmed
+    cwms_full_tensor = _signed_sqrt(cwms_tensor) if sqrt_transform else cwms_tensor
+    cwms_full_tensor = cwms_full_tensor / (cwms_full_tensor**2).sum(dim=(1, 2), keepdim=True).sqrt()
+
     cwms_tensor = cwms_tensor * cwm_trim_mask_tensor  # Apply trimming mask
 
     if sqrt_transform:
@@ -680,6 +686,7 @@ def fit_contribs(
     similarity_lst: List[ndarray] = []
     importance_lst: List[ndarray] = []
     importance_sq_lst: List[ndarray] = []
+    similarity_untrimmed_lst: List[ndarray] = []
     qc_lsts: Dict[str, List[ndarray]] = {
         "nll": [],
         "dual_gap": [],
@@ -906,6 +913,15 @@ def fit_contribs(
                 importance_sq_out = importance_sq[ind_tuple]
                 xcor_out = xcor_out_dense[ind_tuple]
 
+                # Cosine similarity over the full, untrimmed motif width, at each hit only (a view
+                # of its window, no dense tensor). Reported, not filtered on: the post-filter keeps
+                # the trimmed hit_similarity, the quantity the penalty thresholds in the fit
+                row_idx, motif_idx, pos_idx = ind_tuple
+                windows = contribs_converged.unfold(2, W, 1)[row_idx, :, pos_idx, :]  # (H, 4, W)
+                xcor_full_out = (windows * cwms_full_tensor[motif_idx]).sum(dim=(1, 2)) / (
+                    (windows**2).sum(dim=(1, 2)).sqrt()
+                )
+
                 scores_out_raw = coef_out.values()
 
                 # Store outputs
@@ -919,6 +935,7 @@ def fit_contribs(
                 similarity_lst.append(xcor_out.numpy(force=True))
                 importance_lst.append(importance_out.numpy(force=True))
                 importance_sq_lst.append(importance_sq_out.numpy(force=True))
+                similarity_untrimmed_lst.append(xcor_full_out.numpy(force=True))
 
                 qc_lsts["nll"].append(nll_out.numpy(force=True))
                 qc_lsts["dual_gap"].append(gap_out.numpy(force=True))
@@ -940,6 +957,7 @@ def fit_contribs(
     scores_similarity = np.concatenate(similarity_lst, axis=0)
     scores_importance = np.concatenate(importance_lst, axis=0)
     scores_importance_sq = np.concatenate(importance_sq_lst, axis=0)
+    scores_similarity_untrimmed = np.concatenate(similarity_untrimmed_lst, axis=0)
 
     hits: Dict[str, ndarray] = {
         "peak_id": hit_idxs[:, 0].astype(np.uint32),
@@ -949,6 +967,7 @@ def fit_contribs(
         "hit_similarity": scores_similarity,
         "hit_importance": scores_importance,
         "hit_importance_sq": scores_importance_sq,
+        "hit_similarity_untrimmed": scores_similarity_untrimmed,
     }
 
     qc: Dict[str, ndarray] = {k: np.concatenate(v, axis=0) for k, v in qc_lsts.items()}
