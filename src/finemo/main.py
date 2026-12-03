@@ -185,7 +185,7 @@ def call_hits(
     step_size_max: float = 3.0,
     step_size_min: float = 0.08,
     sqrt_transform: bool = False,
-    convergence_tol: float = 0.0005,
+    convergence_tol: float = 0.00005,
     max_steps: int = 10000,
     batch_size: int = 2000,
     step_adjust: float = 0.7,
@@ -235,10 +235,10 @@ def call_hits(
         Minimum optimization step size.
     sqrt_transform : bool, default False
         Whether to apply signed square root transform to contributions.
-    convergence_tol : float, default 0.0005
+    convergence_tol : float, default 0.00005
         Convergence tolerance for duality gap.
     max_steps : int, default 10000
-        Maximum number of optimization steps.
+        Maximum number of optimization steps per region, restarts included.
     batch_size : int, default 2000
         Batch size for GPU processing.
     step_adjust : float, default 0.7
@@ -1107,7 +1107,7 @@ def cli() -> None:
         "--max-steps",
         type=int,
         default=inspect.signature(call_hits).parameters["max_steps"].default,
-        help="The maximum number of optimization steps.",
+        help="The maximum number of optimization steps per region, restarts included.",
     )
     call_hits_parser.add_argument(
         "-b",
