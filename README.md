@@ -289,7 +289,7 @@ Additional report outputs:
 
 - `motif_report.tsv`: Statistics on the distribution of hits per motif. The columns and values correspond to those in the HTML report's table.
 - `motif_occurrences.tsv`: The number of hits of each motif in each input region. Also includes the total number of hits per region.
-- `CWMs`: A directory containing visualizations of motif CWMs, as well as corresponding tables with numerical CWM values.
+- `motifs`: A directory containing visualizations of motif CWMs, as well as corresponding tables with numerical CWM values.
 - `seqlets.tsv`: tf-modisco seqlet coordinates for each motif in each region. Only generated if `-m/--modisco-h5` is provided.
 
 #### `finemo collapse-hits`
