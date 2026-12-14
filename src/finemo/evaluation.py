@@ -36,6 +36,8 @@ def get_motif_occurences(
     motif_names : List[str]
         List of motif names to include in analysis. Missing motifs
         will be added as columns with zero counts.
+    peak_ids : ndarray, optional
+        IDs of all regions. Regions without hits are added as rows with zero counts.
 
     Returns
     -------

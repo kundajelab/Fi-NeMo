@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "finemo"
 description = "Identification of regulatory elements from neural network contribution scores for DNA."
 keywords = ["deep learning", "genomics"]
-version = "0.41"
+version = "0.42"
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [

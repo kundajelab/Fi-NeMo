@@ -63,12 +63,12 @@ def test_hits_tables_carry_the_untrimmed_similarity(inputs):
     regions = str(tmp / "regions.npz")
     data_io.write_regions_npz(prob["sequences"], prob["contribs"], regions)
     hits, unique, _ = _call(regions, h5, tmp / "out")
-    assert hits.columns[-1] == "hit_similarity_untrimmed"  # appended: earlier columns keep their positions
+    assert hits.columns[-1] == "hit_similarity_untrimmed"  # last, so the other columns keep their positions
     assert hits["hit_similarity_untrimmed"].is_between(-1.0, 1.0).all()
 
 
 def test_collapse_hits_reads_hits_without_the_untrimmed_similarity(inputs):
-    """Hits written before hit_similarity_untrimmed existed still load and collapse."""
+    """Hits files without hit_similarity_untrimmed still load and collapse."""
     prob, h5, tmp = inputs
     regions = str(tmp / "regions.npz")
     data_io.write_regions_npz(prob["sequences"], prob["contribs"], regions)

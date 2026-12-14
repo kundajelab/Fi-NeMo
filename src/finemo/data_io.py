@@ -304,7 +304,7 @@ def load_regions_from_bw(
             end = start + 2 * half_width
 
             # Clamp at the chromosome start: pyfaidx reads a negative start as an offset
-            # from the end. pyfaidx itself truncates at the chromosome end.
+            # from the end (it truncates at the chromosome end itself)
             sequence_data: pyfaidx.FastaRecord = genome[chrom][max(start, 0) : end]  # type: ignore
             sequence: str = sequence_data.seq  # type: ignore
             start_adj: int = sequence_data.start  # type: ignore
@@ -1174,8 +1174,7 @@ def load_hits(
     Union[pl.DataFrame, pl.LazyFrame]
         Hit data with an additional 'count' column set to 1 for aggregation.
     """
-    # Hits written before a column was added (hit_similarity_untrimmed) lack it: take the
-    # schema's types for the columns the file has
+    # Type only the columns present, so files without hit_similarity_untrimmed still load
     with open(hits_path) as f:
         columns = f.readline().rstrip("\n").split("\t")
     file_schema = {c: schema.get(c, pl.String) for c in columns}
@@ -1201,7 +1200,7 @@ def write_hits_processed(
         Output path for the TSV file.
     schema : Optional[Dict[str, Any]], default HITS_DTYPES
         Schema defining which columns to include in output.
-        If None, all columns are written. Schema columns the hits lack (older files) are skipped.
+        If None, all columns are written. Schema columns absent from hits_df are skipped.
     """
     if schema is not None:
         present = (
