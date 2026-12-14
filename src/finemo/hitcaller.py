@@ -25,6 +25,9 @@ from jaxtyping import Float, Int, Bool
 
 from tqdm import tqdm
 
+# Relative margin above the empty fit's objective (0.5 per bp) at which early_restart restarts a region
+EARLY_RESTART_MARGIN = 1e-3
+
 
 def prox_grad_step(
     coefficients: Float[Tensor, "B M P"],
@@ -88,6 +91,11 @@ def prox_grad_step(
 
     subject to: c ≥ 0
 
+    The duality gap is computed at c_next, with residual r = contribs - A c_next and dual point
+    t * r, t = 1 / max(1, max_j (A'r)_j / lambda_j). It is written as
+    1/2 (1 - t)^2 ||r||² + sum_j c_j (lambda_j - t (A'r)_j), a sum of two nonnegative terms, so
+    that nothing cancels in float32.
+
     References
     ----------
     - Proximal gradient descent: https://yuxinchen2020.github.io/ele520_math_data/lectures/lasso_algorithm_extension.pdf, slide 22
@@ -110,9 +118,7 @@ def prox_grad_step(
     if not compute_gap:
         return c_next, None, None
 
-    # Duality gap at c_next with the dual point t * r, t = 1 / max(1, max_j (A'r)_j / lambda_j),
-    # written as 1/2 (1 - t)^2 |r|^2 + sum_j c_j (lambda_j - t (A'r)_j) so that both terms are
-    # nonnegative and nothing cancels in float32
+    # Duality gap at c_next (see Notes)
     r_next = contribs - F.conv_transpose1d(c_next * importance_scale, cwms) * sequences
     g_next = F.conv1d(r_next, cwms) * importance_scale  # (B, M, P)
     t = 1 / (g_next / lambdas).amax(dim=(1, 2)).clamp(min=1.0)  # (B)
@@ -528,8 +534,8 @@ def fit_contribs(
         and its momentum reset.
     early_restart : bool, default True
         Restart a region with a smaller step as soon as its objective exceeds that of the empty
-        fit (0.5 per bp, since the scores are RMS-normalized) by 0.1%, instead of waiting for the
-        divergence to overflow to a non-finite gap.
+        fit (0.5 per bp, since the scores are RMS-normalized) by ``EARLY_RESTART_MARGIN`` (0.1%),
+        instead of waiting for the divergence to overflow to a non-finite gap.
     check_every : int, default 5
         Compute the duality gap and assess convergence, divergence, stalls and timeouts only
         every ``check_every`` steps. The steps in between skip the gap's extra convolutions and
@@ -615,7 +621,7 @@ def fit_contribs(
             device = torch.device("cpu")
             warnings.warn("No GPU available. Running on CPU.", RuntimeWarning)
 
-    # Compile the optimizer step if requested
+    # Compile optimizer if requested
     step_fn = (
         torch.compile(optimizer_step, fullgraph=True)
         if compile_optimizer
@@ -817,10 +823,9 @@ def fit_contribs(
 
             diverged = ~torch.isfinite(gap)
             if early_restart:
-                # The empty fit scores 0.5 per bp; a fit above it is diverging. Summing over
-                # positions first avoids a (B, M, P) temporary.
+                # The empty fit scores 0.5 per bp; a fit above it is diverging
                 objective = nll + (coef.sum(dim=2) * lambdas_tensor[:, :, 0]).sum(dim=1) / L
-                diverged |= objective > 0.5 * (1 + 1e-3)
+                diverged |= objective > 0.5 * (1 + EARLY_RESTART_MARGIN)
             diverged &= active
             coef_inter[diverged, :, :] = 0.0
             coef[diverged, :, :] = 0.0
@@ -872,8 +877,7 @@ def fit_contribs(
                 coef_out = coef[converged, :, :]
                 contribs_converged = contribs_buf[converged, :, :]
 
-                # Squared norm of the contributions under each trimmed motif window, computed
-                # directly: importance_scale is clamped, and inverting it loses precision in float32
+                # Squared norm of the contributions under each trimmed motif window
                 importance_sq = F.conv1d(contribs_converged**2, cwm_trim_mask_tensor)
                 xcor_scale = importance_sq.sqrt()
                 importance_sum_out_dense = F.conv1d(
