@@ -72,8 +72,7 @@ def plot_hit_stat_distributions(
     """Plot distributions of hit statistics for each motif.
 
     Creates separate histogram plots for coefficient, similarity, and importance
-    score distributions for each motif. Saves plots in both PNG (high-res) and
-    SVG (vector) formats.
+    score distributions for each motif. Saves plots in SVG format.
 
     Parameters
     ----------
@@ -93,9 +92,9 @@ def plot_hit_stat_distributions(
     Notes
     -----
     For each motif, creates three separate plots:
-    - {motif_name}_coefficients.{png,svg} : coefficient distribution
-    - {motif_name}_similarities.{png,svg} : similarity distribution
-    - {motif_name}_importances.{png,svg} : importance distribution
+    - {motif_name}_coefficients.svg : coefficient distribution
+    - {motif_name}_similarities.svg : similarity distribution
+    - {motif_name}_importances.svg : importance distribution
     """
     hits_df_collected = hits_df.collect()
     hits_by_motif = hits_df_collected.partition_by("motif_name", as_dict=True)
@@ -117,8 +116,6 @@ def plot_hit_stat_distributions(
         except ValueError:
             ax.hist(coefficients, bins=1, density=True)
 
-        output_path_png = os.path.join(motifs_dir, f"{m}_coefficients.png")
-        plt.savefig(output_path_png, dpi=300)
         output_path_svg = os.path.join(motifs_dir, f"{m}_coefficients.svg")
         plt.savefig(output_path_svg)
         plt.close(fig)
@@ -131,8 +128,6 @@ def plot_hit_stat_distributions(
         except ValueError:
             ax.hist(similarities, bins=1, density=True)
 
-        output_path_png = os.path.join(motifs_dir, f"{m}_similarities.png")
-        plt.savefig(output_path_png, dpi=300)
         output_path_svg = os.path.join(motifs_dir, f"{m}_similarities.svg")
         plt.savefig(output_path_svg)
         plt.close(fig)
@@ -145,8 +140,6 @@ def plot_hit_stat_distributions(
         except ValueError:
             ax.hist(importances, bins=1, density=True)
 
-        output_path_png = os.path.join(motifs_dir, f"{m}_importances.png")
-        plt.savefig(output_path_png, dpi=300)
         output_path_svg = os.path.join(motifs_dir, f"{m}_importances.svg")
         plt.savefig(output_path_svg)
         plt.close(fig)
@@ -175,8 +168,8 @@ def plot_hit_peak_distributions(
     Notes
     -----
     Generates the following plots:
-    - Individual motif hit distributions: {motif_name}.{png,svg}
-    - Overall hit distribution: total_hit_distribution.{png,svg}
+    - Individual motif hit distributions: {motif_name}.svg
+    - Overall hit distribution: total_hit_distribution.svg
 
     Bar plots show frequency (proportion) on y-axis and hit count on x-axis.
     """
@@ -194,8 +187,6 @@ def plot_hit_peak_distributions(
         y[unique] = freq
         ax.bar(x, y)
 
-        output_path_png = os.path.join(motifs_dir, f"{m}.png")
-        plt.savefig(output_path_png, dpi=300)
         output_path_svg = os.path.join(motifs_dir, f"{m}.svg")
         plt.savefig(output_path_svg)
 
@@ -214,8 +205,6 @@ def plot_hit_peak_distributions(
     ax.set_xlabel("Total hits per region")
     ax.set_ylabel("Frequency")
 
-    output_path_png = os.path.join(plot_dir, "total_hit_distribution.png")
-    plt.savefig(output_path_png, dpi=300)
     output_path_svg = os.path.join(plot_dir, "total_hit_distribution.svg")
     plt.savefig(output_path_svg, dpi=300)
 
@@ -244,9 +233,7 @@ def plot_peak_motif_indicator_heatmap(
 
     Notes
     -----
-    Saves plots as:
-    - motif_cooocurrence.png : High-resolution raster format
-    - motif_cooocurrence.svg : Vector format
+    Saves the plot as motif_cooocurrence.svg.
 
     The heatmap uses correlation normalization: matrix[i,j] / sqrt(matrix[i,i] * matrix[j,j])
     Colors use the 'Greens' colormap with values typically in [0, 1] range.
@@ -273,8 +260,6 @@ def plot_peak_motif_indicator_heatmap(
     cbar = fig.colorbar(cax, ax=ax, orientation="vertical", shrink=0.6, aspect=30)
     cbar.ax.tick_params(labelsize=8)
 
-    output_path_png = os.path.join(output_dir, "motif_cooocurrence.png")
-    plt.savefig(output_path_png, dpi=300)
     output_path_svg = os.path.join(output_dir, "motif_cooocurrence.svg")
     plt.savefig(output_path_svg, dpi=300)
 
@@ -302,9 +287,7 @@ def plot_seqlet_confusion_heatmap(
 
     Notes
     -----
-    Saves plots as:
-    - seqlet_confusion.png : High-resolution raster format
-    - seqlet_confusion.svg : Vector format
+    Saves the plot as seqlet_confusion.svg.
 
     The heatmap uses 'Blues' colormap. Perfect agreement would show a diagonal
     pattern with high values along the diagonal and low off-diagonal values.
@@ -331,8 +314,6 @@ def plot_seqlet_confusion_heatmap(
     cbar = fig.colorbar(cax, ax=ax, orientation="vertical", shrink=0.6, aspect=30)
     cbar.ax.tick_params(labelsize=8)
 
-    output_path_png = os.path.join(output_dir, "seqlet_confusion.png")
-    plt.savefig(output_path_png, dpi=300)
     output_path_svg = os.path.join(output_dir, "seqlet_confusion.svg")
     plt.savefig(output_path_svg, dpi=300)
 
@@ -519,7 +500,7 @@ def plot_motifs(
     """Plot contribution weight matrices as sequence logos.
 
     Creates sequence logo plots for all motifs and CWM types, with optional
-    shading to highlight trimmed regions. Saves plots in both PNG and SVG formats.
+    shading to highlight trimmed regions. Saves plots in SVG format.
 
     Parameters
     ----------
@@ -545,7 +526,6 @@ def plot_motifs(
     ```
     out_dir/
     ├── motif1/
-    │   ├── motif_type1.png
     │   ├── motif_type1.svg
     │   └── ...
     └── motif2/
@@ -573,8 +553,6 @@ def plot_motifs(
             for name, spine in ax.spines.items():
                 spine.set_visible(False)
 
-            output_path_png = os.path.join(motif_dir, f"{motif_type}.png")
-            plt.savefig(output_path_png, dpi=100)
             output_path_svg = os.path.join(motif_dir, f"{motif_type}.svg")
             plt.savefig(output_path_svg)
 
@@ -602,9 +580,7 @@ def plot_hit_vs_seqlet_counts(
 
     Notes
     -----
-    Saves plots as:
-    - hit_vs_seqlet_counts.png : High-resolution raster format
-    - hit_vs_seqlet_counts.svg : Vector format
+    Saves the plot as hit_vs_seqlet_counts.svg.
 
     Plot features:
     - Log-log scale on both axes
@@ -634,8 +610,6 @@ def plot_hit_vs_seqlet_counts(
     ax.set_xlabel("Hits per motif")
     ax.set_ylabel("Seqlets per motif")
 
-    output_path_png = os.path.join(output_dir, "hit_vs_seqlet_counts.png")
-    plt.savefig(output_path_png, dpi=300)
     output_path_svg = os.path.join(output_dir, "hit_vs_seqlet_counts.svg")
     plt.savefig(output_path_svg)
 

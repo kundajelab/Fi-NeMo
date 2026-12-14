@@ -25,6 +25,9 @@ from jaxtyping import Float, Int, Bool
 
 from tqdm import tqdm
 
+# Relative margin above the empty fit's objective (0.5 per bp) at which early_restart restarts a region
+EARLY_RESTART_MARGIN = 1e-3
+
 
 def prox_grad_step(
     coefficients: Float[Tensor, "B M P"],
@@ -88,6 +91,11 @@ def prox_grad_step(
 
     subject to: c ≥ 0
 
+    The duality gap is computed at c_next, with residual r = contribs - A c_next and dual point
+    t * r, t = 1 / max(1, max_j (A'r)_j / lambda_j). It is written as
+    1/2 (1 - t)^2 ||r||² + sum_j c_j (lambda_j - t (A'r)_j), a sum of two nonnegative terms, so
+    that nothing cancels in float32.
+
     References
     ----------
     - Proximal gradient descent: https://yuxinchen2020.github.io/ele520_math_data/lectures/lasso_algorithm_extension.pdf, slide 22
@@ -110,16 +118,11 @@ def prox_grad_step(
     if not compute_gap:
         return c_next, None, None
 
-    # Duality gap at the new, feasible coefficients (the ones that are saved), with the
-    # dual point t * r, t = 1 / max(1, max_j (A'r)_j / lambda_j). The gap
-    # 1/2 (1 + t^2) |r|^2 - t r'y + lambda'c is written as
-    # 1/2 (1 - t)^2 |r|^2 + sum_j c_j (lambda_j - t (A'r)_j): both terms are >= 0, so
-    # nothing cancels in float32. Clamping before the reciprocal keeps t = 1 when every
-    # correlation is negative.
+    # Duality gap at c_next (see Notes)
     r_next = contribs - F.conv_transpose1d(c_next * importance_scale, cwms) * sequences
     g_next = F.conv1d(r_next, cwms) * importance_scale  # (B, M, P)
     t = 1 / (g_next / lambdas).amax(dim=(1, 2)).clamp(min=1.0)  # (B)
-    nll = (r_next**2).sum(dim=(1, 2))  # (B), residual of the saved coefficients
+    nll = (r_next**2).sum(dim=(1, 2))  # (B)
     dual_gap = 0.5 * (1 - t) ** 2 * nll + (
         c_next * (lambdas - t[:, None, None] * g_next)
     ).sum(dim=(1, 2))  # (B)
@@ -531,23 +534,19 @@ def fit_contribs(
         and its momentum reset.
     early_restart : bool, default True
         Restart a region with a smaller step as soon as its objective exceeds that of the empty
-        fit (0.5 per bp, since the scores are RMS-normalized) by 0.1%, instead of waiting for the
-        divergence to overflow to a non-finite gap.
+        fit (0.5 per bp, since the scores are RMS-normalized) by ``EARLY_RESTART_MARGIN`` (0.1%),
+        instead of waiting for the divergence to overflow to a non-finite gap.
     check_every : int, default 5
         Compute the duality gap and assess convergence, divergence, stalls and timeouts only
         every ``check_every`` steps. The steps in between skip the gap's extra convolutions and
-        the transfers from the device (about half the cost of a step). A region stops only at a
-        check, so it may run past a momentary dip of its gap below the tolerance; on DNase/ATAC
-        regions 5 took 21% more steps but 1.5 times less time than 1. ``stall_start`` and
+        the transfers from the device (about half the cost of a step). ``stall_start`` and
         ``stall_window`` must be multiples of it.
     allow_tf32 : bool, optional
         Whether the convolutions may run in TF32 on GPUs that support it (Ampere and newer).
-        TF32 is faster but rounds the inputs of every convolution to a 10-bit mantissa, so
-        results differ slightly between GPU types, and the duality gap is computed less exactly:
-        in emulation at a tolerance of 5e-5 per bp, 12-18% of DNase/ATAC regions stopped with a
-        true gap above the tolerance (at most 1.5 times it), against none in FP32. Use False for
-        an exact certificate and results that agree across hardware. None (the default) keeps
-        PyTorch's setting (``torch.backends.cudnn.allow_tf32``, True unless changed); the
+        TF32 is faster but rounds convolution inputs to a 10-bit mantissa, so results differ
+        slightly between GPU types and a region may stop with a true duality gap slightly above
+        the tolerance. Use False for an exact certificate and results that agree across
+        hardware. None keeps PyTorch's setting (``torch.backends.cudnn.allow_tf32``); the
         setting is restored afterwards.
 
     Returns
@@ -568,7 +567,7 @@ def fit_contribs(
         - peak_id: Region index
         - nll: Final negative log likelihood
         - dual_gap: Final duality gap
-        - num_steps: Number of optimization steps since the last restart
+        - num_steps: Number of optimization steps since the last restart or step size reduction
         - num_steps_total: Number of optimization steps, restarts included
         - num_restarts: Number of restarts after a divergence
         - num_step_reductions: Number of step size reductions by the stall safeguard
@@ -622,7 +621,7 @@ def fit_contribs(
             device = torch.device("cpu")
             warnings.warn("No GPU available. Running on CPU.", RuntimeWarning)
 
-    # Compile optimizer if requested (local binding: later calls are unaffected)
+    # Compile optimizer if requested
     step_fn = (
         torch.compile(optimizer_step, fullgraph=True)
         if compile_optimizer
@@ -654,9 +653,8 @@ def fit_contribs(
     if sqrt_transform:
         cwms_tensor = _signed_sqrt(cwms_tensor)
 
-    # Unit norm after trimming (and the square root): hit_similarity is then the cosine
-    # similarity between the trimmed CWM and the contributions it covers, and lambda means
-    # the same for every motif, however much of it was trimmed
+    # Normalize after trimming so that hit_similarity is the cosine similarity with the
+    # trimmed CWM and lambda has the same meaning for every motif
     cwm_norm = (cwms_tensor**2).sum(dim=(1, 2)).sqrt()
     cwms_tensor = cwms_tensor / cwm_norm[:, None, None]
 
@@ -707,7 +705,7 @@ def fit_contribs(
     coef_inter = _to_channel_last_layout(coef_inter, device=device, dtype=torch.float32)
     coef: Float[Tensor, "B M P"] = torch.zeros_like(coef_inter)
     i: Float[Tensor, "B 1 1"] = torch.zeros((B, 1, 1), dtype=torch.int, device=device)
-    # Steps since the region was loaded, restarts included (i restarts at 0 after each)
+    # Steps since the region was loaded, restarts included (i resets at each restart)
     n_total: Int[Tensor, " B"] = torch.zeros((B,), dtype=torch.int, device=device)
     n_restarts: Int[Tensor, " B"] = torch.zeros((B,), dtype=torch.int, device=device)
     # Stall safeguard: best gap in the current window and in the window before
@@ -750,7 +748,7 @@ def fit_contribs(
             f"check_every ({check_every}) must be positive and divide stall_start "
             f"({stall_start}) and stall_window ({stall_window})"
         )
-    step_count = 0  # regions are loaded only after a check, so their step counts stay aligned with it
+    step_count = 0  # regions load only at a check, so n_total is a multiple of check_every at every check
 
     with _tf32_setting(allow_tf32), tqdm(disable=None, unit="regions", total=N, ncols=120) as pbar:
         num_complete = 0
@@ -825,10 +823,9 @@ def fit_contribs(
 
             diverged = ~torch.isfinite(gap)
             if early_restart:
-                # The empty fit scores 0.5 per bp; a fit above it is diverging (or overshooting)
-                # sum over positions first: no (B, M, P) temporary
+                # The empty fit scores 0.5 per bp; a fit above it is diverging
                 objective = nll + (coef.sum(dim=2) * lambdas_tensor[:, :, 0]).sum(dim=1) / L
-                diverged |= objective > 0.5 * (1 + 1e-3)
+                diverged |= objective > 0.5 * (1 + EARLY_RESTART_MARGIN)
             diverged &= active
             coef_inter[diverged, :, :] = 0.0
             coef[diverged, :, :] = 0.0
@@ -880,9 +877,7 @@ def fit_contribs(
                 coef_out = coef[converged, :, :]
                 contribs_converged = contribs_buf[converged, :, :]
 
-                # Squared norm of the contributions under each trimmed motif window, computed
-                # directly: recovering it from importance_scale as scale ** -2 - eps loses
-                # digits in float32 and is wrong wherever the clamp at 10 applies
+                # Squared norm of the contributions under each trimmed motif window
                 importance_sq = F.conv1d(contribs_converged**2, cwm_trim_mask_tensor)
                 xcor_scale = importance_sq.sqrt()
                 importance_sum_out_dense = F.conv1d(
@@ -913,9 +908,8 @@ def fit_contribs(
                 importance_sq_out = importance_sq[ind_tuple]
                 xcor_out = xcor_out_dense[ind_tuple]
 
-                # Cosine similarity over the full, untrimmed motif width, at each hit only (a view
-                # of its window, no dense tensor). Reported, not filtered on: the post-filter keeps
-                # the trimmed hit_similarity, the quantity the penalty thresholds in the fit
+                # Cosine similarity with the untrimmed motif over its full width, computed at each
+                # hit only. Reported; the post-filter uses the trimmed hit_similarity.
                 row_idx, motif_idx, pos_idx = ind_tuple
                 windows = contribs_converged.unfold(2, W, 1)[row_idx, :, pos_idx, :]  # (H, 4, W)
                 xcor_full_out = (windows * cwms_full_tensor[motif_idx]).sum(dim=(1, 2)) / (

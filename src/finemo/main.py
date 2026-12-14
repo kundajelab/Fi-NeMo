@@ -1060,7 +1060,7 @@ def cli() -> None:
         "--alpha",
         type=float,
         default=None,
-        help="DEPRECATED: Please use the `--lambda` argument instead.",
+        help="DEPRECATED: Please use the `--global-lambda` argument instead.",
     )
     call_hits_parser.add_argument(
         "-A",
@@ -1101,14 +1101,14 @@ def cli() -> None:
         "--step-adjust",
         type=float,
         default=inspect.signature(call_hits).parameters["step_adjust"].default,
-        help="The optimizer step size adjustment factor. If the optimizer diverges, the step size is multiplicatively adjusted by this factor",
+        help="The optimizer step size adjustment factor. When a region diverges or stalls, its step size is multiplied by this factor.",
     )
     call_hits_parser.add_argument(
         "-c",
         "--convergence-tol",
         type=float,
         default=inspect.signature(call_hits).parameters["convergence_tol"].default,
-        help="The tolerance for determining convergence. The optimizer exits when the duality gap is less than the tolerance.",
+        help="The tolerance for determining convergence. A region stops when its duality gap per base pair is less than the tolerance.",
     )
     call_hits_parser.add_argument(
         "-S",
@@ -1141,12 +1141,12 @@ def cli() -> None:
         "--check-every",
         type=int,
         default=inspect.signature(call_hits).parameters["check_every"].default,
-        help="Assess convergence every this many optimization steps. Steps in between skip computing the duality gap, about half the cost of a step; a region stops only at a check, so it can run past a momentary dip of its gap below the tolerance.",
+        help="Assess convergence every this many optimization steps (must divide 1000). The steps in between skip the duality gap computation, about half the cost of a step.",
     )
     call_hits_parser.add_argument(
         "--no-tf32",
         action="store_true",
-        help="Do not let GPU convolutions use TF32 (Ampere and newer GPUs). TF32 is faster but rounds convolution inputs, so results differ slightly between GPU types and the convergence check is less exact (in emulation at the default tolerance, up to 1.5 times the tolerance in 12-18%% of regions). Disable it for an exact convergence certificate and results that agree across hardware.",
+        help="Do not let GPU convolutions use TF32 (Ampere and newer GPUs). TF32 is faster, but results differ slightly between GPU types and a region may stop with a duality gap slightly above the tolerance.",
     )
 
     report_parser = subparsers.add_parser(
@@ -1258,7 +1258,7 @@ def cli() -> None:
         "--overlap-frac",
         type=float,
         default=inspect.signature(collapse_hits).parameters["overlap_frac"].default,
-        help="The threshold for determining overlapping hits. For two hits with lengths x and y, the minimum overlap is defined as `overlap_frac * (x + y) / 2`. The default value of 0.2 means that two hits must overlap by at least 20% of their average lengths to be considered overlapping.",
+        help="The threshold for determining overlapping hits. For two hits with lengths x and y, the minimum overlap is defined as `overlap_frac * (x + y) / 2`. The default value of 0.2 means that two hits must overlap by at least 20%% of their average lengths to be considered overlapping.",
     )
 
     intersect_hits_parser = subparsers.add_parser(

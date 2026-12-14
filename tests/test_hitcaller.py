@@ -108,7 +108,7 @@ FIXTURE = os.environ.get("FINEMO_TEST_FIXTURE")
 
 @pytest.mark.skipif(not FIXTURE, reason="set FINEMO_TEST_FIXTURE to the SPI1 ENCSR000BGQ region 24734 fixture")
 def test_spi1_region_that_stopped_early(cpu):
-    """The region where Fi-NeMo 0.30/0.41 stopped at 3.3x the optimum (249 placements against 6)."""
+    """An SPI1 region the fit must solve to its optimum (8 hits) rather than stop early with hundreds of placements."""
     import polars as pl
 
     from finemo import data_io

@@ -187,16 +187,19 @@ Usage: `finemo call-hits -r <regions> -m <modisco_h5> -o <out_dir> [-p <peaks>] 
 - `chr`: Chromosome name. `NA` if peak coordinates are not provided.
 - `start`: Hit start coordinate from trimmed CWM, zero-indexed. Absolute if peak coordinates are provided, otherwise relative to the input region.
 - `end`: Hit end coordinate from trimmed CWM, zero-indexed, exclusive. Absolute if peak coordinates are provided, otherwise relative to the input region.
-- `start_untrimmed`: Hit start coordinate from trimmed CWM, zero-indexed. Absolute if peak coordinates are provided, otherwise relative to the input region.
-- `end_untrimmed`: Hit end coordinate from trimmed CWM, zero-indexed, exclusive. Absolute if peak coordinates are provided, otherwise relative to the input region.
+- `start_untrimmed`: Hit start coordinate from untrimmed CWM, zero-indexed. Absolute if peak coordinates are provided, otherwise relative to the input region.
+- `end_untrimmed`: Hit end coordinate from untrimmed CWM, zero-indexed, exclusive. Absolute if peak coordinates are provided, otherwise relative to the input region.
 - `motif_name`: The hit motif name as specified in the provided tfmodisco H5 file.
 - `hit_coefficient`: The regression coefficient for the hit, normalized per peak region.
 - `hit_coefficient_global`: The regression coefficient for the hit, scaled by the overall importance of the region. **This is the primary hit score.**
 - `hit_similarity`: The cosine similarity between the trimmed CWM and the contribution score of the motif hit.
+- `hit_correlation`: Identical to `hit_similarity`.
 - `hit_importance`: The total absolute contribution score within the motif hit.
+- `hit_importance_sq`: The sum of squared contribution scores within the motif hit.
 - `strand`: The orientation of the hit (`+` or `-`).
 - `peak_name`: The name of the peak region containing the hit, taken from the `name` field of the input peak data. `NA` if peak coordinates are not provided.
 - `peak_id`: The numerical index of the peak region containing the hit.
+- `hit_similarity_untrimmed`: The cosine similarity between the untrimmed CWM and the contribution score over its full width. Reported only; the post-filter uses `hit_similarity`.
 
 `hits_unique.tsv`: A deduplicated list of hits in the same format as `hits.tsv`. In cases where peak regions overlap, `hits.tsv` may list multiple instances of a hit, each linked to a different peak. `hits_unique.tsv` arbitrarily selects one instance per duplicated hit. **This file is empty if peak coordinates are not provided.**
 
@@ -206,18 +209,21 @@ Usage: `finemo call-hits -r <regions> -m <modisco_h5> -o <out_dir> [-p <peaks>] 
 - `start`: Hit start coordinate from trimmed CWM, zero-indexed.  Absolute if peak coordinates are provided, otherwise relative to the input region.
 - `end`: Hit end coordinate from trimmed CWM, zero-indexed, exclusive.  Absolute if peak coordinates are provided, otherwise relative to the input region.
 - `motif_name`: Hit motif name, taken from the provided tfmodisco H5 file.
-- `score`: (Left blank)
+- `score`: Always 0.
 - `strand`: The orientation of the hit (`+` or `-`).
 
 `peaks_qc.tsv`: Per-peak statistics. It includes:
 
-- `peak_id`: The numerical index of the peak region.
 - `nll`: The final regression negative log likelihood, proportional to the mean squared error (MSE).
 - `dual_gap`: The final duality gap.
-- `num_steps`: The number of optimization steps taken since the last restart.
-- `step_size`: The optimization step size.
+- `num_steps`: The number of optimization steps taken since the last restart or step size reduction.
+- `num_steps_total`: The number of optimization steps taken, restarts included.
+- `num_restarts`: The number of restarts after a divergence.
+- `num_step_reductions`: The number of step size reductions after a stall.
+- `num_filtered`: The number of placements removed by the similarity post-filter.
+- `step_size`: The final optimization step size.
 - `global_scale`: The peak-level scaling factor, used to normalize by overall importance.
-- `peak_id`: The numerical index of the peak region containing the hit.
+- `peak_id`: The numerical index of the peak region.
 - `chr`: The chromosome name. `NA` if peak coordinates are not provided.
 - `peak_region_start`: The start coordinate of the peak region, zero-indexed. All zero if peak coordinates are not provided.
 - `peak_name`: The name of the peak region, derived from the input peak data's `name` field. `NA` if peak coordinates are not provided.
@@ -235,7 +241,7 @@ Usage: `finemo call-hits -r <regions> -m <modisco_h5> -o <out_dir> [-p <peaks>] 
 
 `motif_cwms.npy`: A NumPy array of motif CWMs, with dimensions `(n, 4, w)`, where `n` is the number of motifs, and `w` is the width of each motif. Bases are ordered as ACGT. The ordering of motifs corresponds to the `motif_id` field in `motif_data.tsv`.
 
-`params.json`: The parameters used for hit calling.
+`parameters.json`: The parameters used for hit calling.
 
 #### Parameter Guidelines
 
@@ -285,14 +291,14 @@ Additional report outputs:
 
 - `motif_report.tsv`: Statistics on the distribution of hits per motif. The columns and values correspond to those in the HTML report's table.
 - `motif_occurrences.tsv`: The number of hits of each motif in each input region. Also includes the total number of hits per region.
-- `CWMs`: A directory containing visualizations of motif CWMs, as well as corresponding tables with numerical CWM values.
+- `motifs`: A directory containing visualizations of motif CWMs, as well as corresponding tables with numerical CWM values.
 - `seqlets.tsv`: tf-modisco seqlet coordinates for each motif in each region. Only generated if `-m/--modisco-h5` is provided.
 
 #### `finemo collapse-hits`
 
 Identify the best hits by motif similarity within groups of overlapping hits. Adds a 0/1 `is_primary` column to the `hits.tsv` file, indicating whether a hit is the best hit in its group. This command does not utilize the GPU.
 
-Usage: `usage: finemo collapse-hits -i <hits> -o <out_path> [-O <overlap>]`
+Usage: `finemo collapse-hits -i <hits> -o <out_path> [-O <overlap>]`
 
 - `-i/--hits`: The path to the input hits file. This should be the `hits.tsv` or `hits_unique.tsv` file generated by the `finemo call-hits` command.
 - `-o/--out-path`: The path to the output file. This will be a copy of the input file with an additional `is_primary` column.
